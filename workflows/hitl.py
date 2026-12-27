@@ -2,7 +2,11 @@ from models.schemas import EmailResponse, HumanReviewDecision
 
 
 def human_review_cli(response: EmailResponse) -> HumanReviewDecision:
-    """Human-in-the-Loop review step (replaces automated LLM-as-a-Judge evals)."""
+    """Run interactive Human-in-the-Loop review in the terminal.
+
+    Displays whether review is recommended and lets the user approve, edit the subject/body,
+    or reject the draft before any email is sent.
+    """
     flag = "YES" if response.reply.needs_human_review else "NO"
     print(f"\nHuman review recommended: {flag}")
     while True:

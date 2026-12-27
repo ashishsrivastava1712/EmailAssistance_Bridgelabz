@@ -10,7 +10,10 @@ from models.schemas import EmailInput
 
 
 def _require_email_credentials() -> tuple[str, str]:
-    """Ensure email address and app password are configured."""
+    """Validate and return `(EMAIL_ADDRESS, EMAIL_APP_PASSWORD)` from config.
+
+    Raises a `ValueError` if either value is missing or still set to a placeholder.
+    """
     addr = config.EMAIL_ADDRESS.strip()
     pwd = config.EMAIL_APP_PASSWORD.strip()
     if not addr or addr == "your_email@gmail.com" or not pwd or pwd == "your_16_char_app_password":
@@ -22,7 +25,7 @@ def _require_email_credentials() -> tuple[str, str]:
 
 
 def _decode_mime_header(raw_value: str | None) -> str:
-    """Decode RFC 2047 encoded email headers into a clean string."""
+    """Decode RFC 2047 encoded email headers (e.g. `=?UTF-8?...?=`) into plain text."""
     if not raw_value:
         return ""
     parts: list[str] = []
@@ -35,7 +38,11 @@ def _decode_mime_header(raw_value: str | None) -> str:
 
 
 def _extract_body(msg: Message) -> str:
-    """Extract plain-text body from a MIME email message."""
+    """Extract the readable body from a MIME email message.
+
+    Prefers `text/plain` parts (skipping attachments) and falls back to stripping HTML tags
+    from `text/html` if no plain-text part is available.
+    """
     if msg.is_multipart():
         html_fallback = ""
         for part in msg.walk():
@@ -59,7 +66,11 @@ def _extract_body(msg: Message) -> str:
 
 
 def fetch_unread_emails(limit: int = 10) -> list[EmailInput]:
-    """Fetch unread emails from the configured IMAP inbox and mark them as seen."""
+    """Fetch the newest `limit` unread (`UNSEEN`) emails from the IMAP `INBOX`.
+
+    Connects over SSL, retrieves full RFC822 messages (marking them as seen), and returns
+    them as `EmailInput` objects ordered from newest to oldest.
+    """
     addr, pwd = _require_email_credentials()
     results: list[EmailInput] = []
 
@@ -108,7 +119,11 @@ def send_email_smtp(
     body: str,
     in_reply_to: str | None = None,
 ) -> None:
-    """Send an email reply via SMTP (STARTTLS on 587 or SSL on 465)."""
+    """Send an email reply via SMTP (`STARTTLS` on port 587 or `SMTP_SSL` on port 465).
+
+    When `in_reply_to` is provided, sets `In-Reply-To` and `References` headers so the
+    reply stays in the original email thread.
+    """
     addr, pwd = _require_email_credentials()
     msg = EmailMessage()
     msg["From"] = addr

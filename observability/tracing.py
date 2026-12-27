@@ -11,7 +11,10 @@ logger = logging.getLogger("email_assistant")
 
 
 def get_callbacks() -> list[Any]:
-    """Return optional Langfuse callback handler if configured; LangSmith works via env vars."""
+    """Return optional Langfuse callback handlers if Langfuse keys are configured.
+
+    LangSmith tracing is picked up automatically by LangChain via environment variables.
+    """
     if not LANGFUSE_ENABLED:
         return []
     try:
@@ -23,6 +26,6 @@ def get_callbacks() -> list[Any]:
 
 
 def log_step(step: str, start_time: float, **meta: Any) -> None:
-    """Log step latency and metadata."""
+    """Compute elapsed milliseconds since `start_time` and log step telemetry."""
     latency_ms = round((time.perf_counter() - start_time) * 1000, 1)
     logger.info("step=%s latency_ms=%s meta=%s", step, latency_ms, meta)

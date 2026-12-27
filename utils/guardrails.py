@@ -1,4 +1,5 @@
 import re
+from exceptions import GuardrailError
 from models.schemas import EmailAnalysis, EmailInput, ReplyDraft
 
 _INJECTION_PATTERNS = [
@@ -16,20 +17,24 @@ _FORBIDDEN_PROMISES = [
 
 
 def validate_input_guardrails(email: EmailInput) -> EmailInput:
-    """Validate incoming email length, non-empty content, and basic prompt injection."""
+    """Validate incoming email fields, length, and prompt-injection safety.
+
+    Rejects empty fields, bodies over 10,000 characters, or known injection phrases,
+    and preserves `sender_email` and `message_id` for downstream SMTP replies.
+    """
     sender = email.sender_name.strip()
     subject = email.subject.strip()
     body = email.body.strip()
 
     if not sender or not subject or not body:
-        raise ValueError("Sender name, subject, and body must be non-empty.")
+        raise GuardrailError("Sender name, subject, and body must be non-empty.")
     if len(body) > 10_000:
-        raise ValueError("Email body exceeds maximum allowed length (10,000 chars).")
+        raise GuardrailError("Email body exceeds maximum allowed length (10,000 chars).")
 
     combined = f"{subject}\n{body}".lower()
     for pattern in _INJECTION_PATTERNS:
         if re.search(pattern, combined):
-            raise ValueError("Input blocked by guardrail: potential prompt injection detected.")
+            raise GuardrailError("Input blocked by guardrail: potential prompt injection detected.")
 
     return EmailInput(
         sender_name=sender,
@@ -37,11 +42,16 @@ def validate_input_guardrails(email: EmailInput) -> EmailInput:
         body=body,
         sender_email=email.sender_email,
         message_id=email.message_id,
+        session_id=email.session_id,
     )
 
 
 def validate_output_guardrails(reply: ReplyDraft, analysis: EmailAnalysis) -> ReplyDraft:
-    """Ensure generated reply obeys policy guardrails and flags human review when needed."""
+    """Check the drafted reply against policy rules and escalate to human review when needed.
+
+    Flags `needs_human_review = True` if forbidden refund promises appear, or when the email
+    has high urgency, negative sentiment, or belongs to `billing`/`refund`.
+    """
     body_lower = reply.body.lower()
     has_forbidden_promise = any(phrase in body_lower for phrase in _FORBIDDEN_PROMISES)
 

@@ -5,7 +5,8 @@ from fastapi.testclient import TestClient
 from langchain_core.runnables import RunnableLambda
 
 from app.main import app
-from models.schemas import EmailAnalysis, EmailInput, ReplyDraft
+from models.schemas import EmailAnalysis, EmailInput, HumanReviewDecision, ReplyDraft
+from services.email_service import EmailService
 from utils.guardrails import validate_input_guardrails, validate_output_guardrails
 from workflows.chains import process_email
 
@@ -183,3 +184,57 @@ def test_fetch_unread_emails_and_send_smtp(monkeypatch: pytest.MonkeyPatch) -> N
     assert len(sent_messages) == 1
     assert sent_messages[0]["To"] == "anita@example.com"
     assert sent_messages[0]["In-Reply-To"] == "<msg-123@example.com>"
+
+
+def test_email_service_runs_chain_and_review(monkeypatch: pytest.MonkeyPatch) -> None:
+    responses = iter(
+        [
+            json.dumps(
+                {
+                    "category": "billing",
+                    "sentiment": "negative",
+                    "urgency": "high",
+                    "summary": "Customer was charged twice for order 4821.",
+                    "key_details": ["order 4821"],
+                }
+            ),
+            json.dumps(
+                {
+                    "subject": "Re: Charged twice",
+                    "body": "Hi Anita, we are reviewing order 4821.",
+                    "needs_human_review": False,
+                }
+            ),
+        ]
+    )
+    fake_llm = RunnableLambda(lambda _: SimpleNamespace(content=next(responses)))
+    service = EmailService(llm=fake_llm)
+
+    email = EmailInput(
+        sender_name="Anita",
+        subject="Charged twice",
+        body="I was charged twice for order 4821.",
+    )
+    result = service.process_email(email)
+    assert result.analysis.category == "billing"
+    assert result.reply.needs_human_review is True
+
+    sent_payloads: list[dict[str, object]] = []
+
+    def fake_send_email_smtp(**kwargs: object) -> None:
+        sent_payloads.append(kwargs)
+
+    monkeypatch.setattr("services.email_service.send_email_smtp", fake_send_email_smtp)
+
+    review_result = service.submit_review(
+        HumanReviewDecision(
+            decision="approved",
+            final_subject=result.reply.subject,
+            final_body=result.reply.body,
+            recipient_email="anita@example.com",
+            in_reply_to="<msg-123@example.com>",
+        )
+    )
+    assert review_result["status"] == "sent"
+    assert len(sent_payloads) == 1
+    assert sent_payloads[0]["to_email"] == "anita@example.com"

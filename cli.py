@@ -1,15 +1,21 @@
 import time
 from app.config import EMAIL_POLL_INTERVAL, SAMPLE_EMAILS
 from models.schemas import EmailInput
-from utils.email_client import fetch_unread_emails, send_email_smtp
-from workflows.chains import process_email
+from services.email_service import EmailService
+from utils.email_client import fetch_unread_emails
 from workflows.hitl import human_review_cli
+
+email_service = EmailService()
 
 
 def _handle_single_email(email: EmailInput) -> None:
-    """Process one email, run HITL review, and send via SMTP if approved."""
+    """Process one email through the AI pipeline, run HITL review, and send via SMTP.
+
+    Prints the analysis and draft reply, prompts the human reviewer to approve/edit/reject,
+    and sends the final reply if approved/edited and `email.sender_email` is available.
+    """
     try:
-        result = process_email(email)
+        result = email_service.process_email(email)
     except Exception as exc:
         print(f"\nError processing email: {exc}")
         return
@@ -30,21 +36,30 @@ def _handle_single_email(email: EmailInput) -> None:
     if decision.reviewer_notes:
         print(f"Notes: {decision.reviewer_notes}")
 
-    if decision.decision in ("approved", "edited") and email.sender_email:
+    if decision.decision in ("approved", "edited"):
+        decision.session_id = email.session_id or (
+            email.sender_email.strip().lower() if email.sender_email else None
+        )
+        decision.recipient_email = email.sender_email
+        decision.in_reply_to = email.message_id
+        decision.final_subject = decision.final_subject or result.reply.subject
+        decision.final_body = decision.final_body or result.reply.body
         try:
-            send_email_smtp(
-                to_email=email.sender_email,
-                subject=decision.final_subject or result.reply.subject,
-                body=decision.final_body or result.reply.body,
-                in_reply_to=email.message_id,
-            )
-            print(f"Reply sent via SMTP to {email.sender_email}.")
+            review_res = email_service.submit_review(decision)
+            if review_res.get("status") == "sent":
+                print(f"Reply sent via SMTP to {email.sender_email}.")
+            else:
+                print("Approved reply recorded in session memory.")
         except Exception as exc:
             print(f"Failed to send email via SMTP: {exc}")
 
 
 def _watch_live_inbox() -> None:
-    """Poll IMAP inbox for unread emails and process each with HITL + SMTP."""
+    """Poll the Gmail IMAP inbox every `EMAIL_POLL_INTERVAL` seconds for unread emails.
+
+    Each new email is processed through `_handle_single_email()`. Press Ctrl+C to stop
+    watching and return to the main menu.
+    """
     print(f"\nWatching inbox every {EMAIL_POLL_INTERVAL}s (press Ctrl+C to stop)...")
     try:
         while True:
@@ -69,6 +84,7 @@ def _watch_live_inbox() -> None:
 
 
 def _get_email_from_user() -> EmailInput | str | None:
+    """Display the CLI menu and return a sample email, pasted email, `'LIVE_MAIL'`, or `None`."""
     print("\nSample Emails:")
     for idx, item in enumerate(SAMPLE_EMAILS, start=1):
         print(f"  {idx}. [{item['sender_name']}] {item['subject']}")
@@ -86,13 +102,15 @@ def _get_email_from_user() -> EmailInput | str | None:
         sender = input("Sender name: ").strip()
         subject = input("Subject: ").strip()
         body = input("Email body: ").strip()
-        return EmailInput(sender_name=sender, subject=subject, body=body)
+        session_id = input("Session ID (optional, for multi-turn context): ").strip() or None
+        return EmailInput(sender_name=sender, subject=subject, body=body, session_id=session_id)
 
     print("Invalid choice.")
     return _get_email_from_user()
 
 
 def main() -> None:
+    """Run the interactive CLI loop until the user chooses to exit."""
     print("=== AI Customer Email Assistant (CLI + Human-in-the-Loop) ===")
     while True:
         selection = _get_email_from_user()
