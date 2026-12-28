@@ -1,11 +1,46 @@
 import time
-from app.config import EMAIL_POLL_INTERVAL, SAMPLE_EMAILS
-from models.schemas import EmailInput
+import httpx
+from app.config import API_BASE_URL, EMAIL_POLL_INTERVAL, SAMPLE_EMAILS
+from models.schemas import EmailInput, EmailResponse, HumanReviewDecision
 from services.email_service import EmailService
 from utils.email_client import fetch_unread_emails
 from workflows.hitl import human_review_cli
 
 email_service = EmailService()
+
+
+def _process_email_via_backend(email: EmailInput) -> EmailResponse:
+    """Send email to the running FastAPI server so Swagger/memory stay live, or fall back locally."""
+    try:
+        resp = httpx.post(
+            f"{API_BASE_URL}/api/v1/emails/process",
+            json=email.model_dump(),
+            timeout=60.0,
+        )
+    except httpx.ConnectError:
+        return email_service.process_email(email)
+
+    if resp.status_code >= 400:
+        detail = resp.json().get("error", {}).get("message") or resp.text
+        raise RuntimeError(detail)
+    return EmailResponse.model_validate(resp.json())
+
+
+def _submit_review_via_backend(decision: HumanReviewDecision) -> dict[str, object]:
+    """Send HITL decision to the running FastAPI server so session history updates live."""
+    try:
+        resp = httpx.post(
+            f"{API_BASE_URL}/api/v1/emails/review",
+            json=decision.model_dump(),
+            timeout=30.0,
+        )
+    except httpx.ConnectError:
+        return email_service.submit_review(decision)
+
+    if resp.status_code >= 400:
+        detail = resp.json().get("error", {}).get("message") or resp.text
+        raise RuntimeError(detail)
+    return dict(resp.json())
 
 
 def _handle_single_email(email: EmailInput) -> None:
@@ -15,10 +50,16 @@ def _handle_single_email(email: EmailInput) -> None:
     and sends the final reply if approved/edited and `email.sender_email` is available.
     """
     try:
-        result = email_service.process_email(email)
+        result = _process_email_via_backend(email)
     except Exception as exc:
         print(f"\nError processing email: {exc}")
         return
+
+    active_session_id = email.session_id or (
+        email.sender_email.strip().lower() if email.sender_email else None
+    )
+    if active_session_id:
+        print(f"\nSession ID : {active_session_id}")
 
     print("\nAnalysis:")
     print(f"  Category   : {result.analysis.category}")
@@ -45,7 +86,7 @@ def _handle_single_email(email: EmailInput) -> None:
         decision.final_subject = decision.final_subject or result.reply.subject
         decision.final_body = decision.final_body or result.reply.body
         try:
-            review_res = email_service.submit_review(decision)
+            review_res = _submit_review_via_backend(decision)
             if review_res.get("status") == "sent":
                 print(f"Reply sent via SMTP to {email.sender_email}.")
             else:
@@ -97,7 +138,8 @@ def _get_email_from_user() -> EmailInput | str | None:
     if choice in ("m", "mail", "live"):
         return "LIVE_MAIL"
     if choice.isdigit() and 1 <= int(choice) <= len(SAMPLE_EMAILS):
-        return EmailInput(**SAMPLE_EMAILS[int(choice) - 1])
+        sample = SAMPLE_EMAILS[int(choice) - 1]
+        return EmailInput(**sample, session_id=f"sample-{choice}")
     if choice in ("p", "paste"):
         sender = input("Sender name: ").strip()
         subject = input("Subject: ").strip()

@@ -109,12 +109,12 @@ def test_retry_limit_and_fallback_llm() -> None:
     assert result.reply.needs_human_review is True
 
 
-def test_token_limiter_defaults_to_50k_and_blocks_over_budget() -> None:
+def test_token_limiter_defaults_to_500k_and_blocks_over_budget() -> None:
     limiter = TokenLimiter()
-    assert limiter.max_tokens == 50_000
-    assert DEFAULT_TOKEN_LIMIT == 50_000
+    assert limiter.max_tokens == 500_000
+    assert DEFAULT_TOKEN_LIMIT == 500_000
 
-    limiter.record_usage(input_tokens=30_000, output_tokens=19_900)
+    limiter.record_usage(input_tokens=300_000, output_tokens=199_900)
     assert limiter.remaining_tokens == 100
 
     with pytest.raises(TokenLimitExceededError, match="exceed remaining budget"):
@@ -126,6 +126,6 @@ def test_fastapi_usage_endpoint() -> None:
     resp = client.get("/api/v1/usage")
     assert resp.status_code == 200
     data = resp.json()
-    assert data["tokens"]["max_tokens"] == 50_000
+    assert data["tokens"]["max_tokens"] == 500_000
     assert "remaining_calls" in data["rate_limit"]
 

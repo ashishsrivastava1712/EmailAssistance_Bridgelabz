@@ -4,7 +4,7 @@ from typing import Any
 from exceptions import TokenLimitExceededError
 
 
-DEFAULT_TOKEN_LIMIT = 50_000
+DEFAULT_TOKEN_LIMIT = 500_000
 
 
 def estimate_tokens(text: str) -> int:

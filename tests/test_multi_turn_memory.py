@@ -259,3 +259,65 @@ def test_session_memory_compacts_after_5_emails() -> None:
     assert "Issue 6" in messages[-2].content
     assert "Reply 6" in messages[-1].content
 
+
+def test_cli_syncs_with_fastapi_server_when_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    from api import routes
+    import cli
+
+    responses = iter(
+        [
+            json.dumps(
+                {
+                    "category": "general",
+                    "sentiment": "positive",
+                    "urgency": "low",
+                    "summary": "CLI synced inquiry.",
+                    "key_details": [],
+                }
+            ),
+            json.dumps(
+                {
+                    "subject": "Re: CLI test",
+                    "body": "Hi Anita, synced via FastAPI!",
+                    "needs_human_review": False,
+                }
+            ),
+        ]
+    )
+    monkeypatch.setattr(
+        routes.email_service,
+        "_llm",
+        RunnableLambda(lambda _: SimpleNamespace(content=next(responses))),
+    )
+    routes.email_service.session_memory.clear_session("cli-live-1")
+
+    client = TestClient(app)
+
+    def fake_post(url: str, json: dict[str, object], timeout: float = 30.0) -> object:
+        path = url.replace(cli.API_BASE_URL, "")
+        return client.post(path, json=json)
+
+    monkeypatch.setattr(cli.httpx, "post", fake_post)
+
+    email = EmailInput(
+        sender_name="Anita",
+        subject="CLI test",
+        body="Testing live sync to Swagger.",
+        session_id="cli-live-1",
+    )
+    res = cli._process_email_via_backend(email)
+    assert res.reply.needs_human_review is True
+
+    cli._submit_review_via_backend(
+        HumanReviewDecision(
+            decision="approved",
+            final_subject=res.reply.subject,
+            final_body=res.reply.body,
+            session_id="cli-live-1",
+        )
+    )
+
+    hist = client.get("/api/v1/sessions/cli-live-1/history")
+    assert hist.status_code == 200
+    assert hist.json()["count"] == 2
+

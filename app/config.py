@@ -8,13 +8,14 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 FALLBACK_GROQ_MODEL = os.getenv("FALLBACK_GROQ_MODEL", "llama-3.1-8b-instant")
 
 # Middleware & Token Limiter settings
-TOKEN_LIMIT = int(os.getenv("TOKEN_LIMIT", "50000"))
+TOKEN_LIMIT = int(os.getenv("TOKEN_LIMIT", "500000"))
 LLM_MAX_CALLS_PER_MINUTE = int(os.getenv("LLM_MAX_CALLS_PER_MINUTE", "30"))
 LLM_RATE_LIMIT_WINDOW_SECONDS = float(os.getenv("LLM_RATE_LIMIT_WINDOW_SECONDS", "60"))
 LLM_MAX_RETRIES = int(os.getenv("LLM_MAX_RETRIES", "2"))
 LLM_RETRY_BACKOFF_SECONDS = float(os.getenv("LLM_RETRY_BACKOFF_SECONDS", "0.5"))
 MEMORY_COMPACT_AFTER_EMAILS = int(os.getenv("MEMORY_COMPACT_AFTER_EMAILS", "5"))
 MEMORY_KEEP_RECENT_MESSAGES = int(os.getenv("MEMORY_KEEP_RECENT_MESSAGES", "4"))
+API_BASE_URL = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
 
 # Optional observability (LangSmith uses LANGCHAIN_TRACING_V2 / LANGSMITH_API_KEY automatically)
 LANGFUSE_ENABLED = bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
